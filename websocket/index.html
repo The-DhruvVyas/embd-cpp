@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WebSocket message demo</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 32px 16px; background: #f0f4f8; color: #182438; font: 16px/1.5 system-ui, sans-serif; }
+    main { max-width: 760px; margin: auto; padding: 28px; background: white; border-radius: 16px; box-shadow: 0 8px 32px #18243812; }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    p { color: #526178; }
+    label { display: block; margin-bottom: 6px; font-weight: 600; }
+    input, button { font: inherit; border-radius: 8px; padding: 10px 12px; }
+    input { width: 100%; min-width: 0; border: 1px solid #a6b4c6; }
+    button { cursor: pointer; border: 0; background: #225cd4; color: white; }
+    button:disabled { cursor: default; opacity: .45; }
+    button.secondary { background: #e8eef6; color: #182438; }
+    .row { display: flex; gap: 8px; margin-bottom: 18px; }
+    .row input { flex: 1; }
+    #status { display: inline-block; background: #e8eef6; padding: 4px 12px; border-radius: 20px; margin: 0 0 20px; font-size: 14px; }
+    #status[data-connected="true"] { background: #d8f4e5; color: #16613c; }
+    #messages { height: 300px; overflow-y: auto; border: 1px solid #d8e0eb; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+    .entry { padding: 8px 0; border-bottom: 1px solid #edf0f5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .entry.sent { color: #225cd4; }
+    .entry.received { color: #16613c; }
+    .entry.error { color: #af2020; }
+    .hint { font-size: 14px; margin: 8px 0 20px; }
+    @media (max-width: 520px) { main { padding: 18px; } .row { flex-wrap: wrap; } .row input { flex-basis: 100%; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>WebSocket message demo</h1>
+    <p>Send a message to the C server and receive the same message back.</p>
+    <div id="status" role="status" data-connected="false">Disconnected</div>
+    <label for="url">Server address</label>
+    <div class="row">
+      <input id="url" type="url" spellcheck="false" aria-label="WebSocket server address">
+      <button id="connect" type="button">Connect</button>
+      <button id="disconnect" class="secondary" type="button" disabled>Disconnect</button>
+    </div>
+    <form id="send-form">
+      <label for="message">Message</label>
+      <div class="row">
+        <input id="message" placeholder="Type a message…" autocomplete="off" disabled>
+        <button id="send" type="submit" disabled>Send</button>
+      </div>
+    </form>
+    <p class="hint">Press Enter to send. Maximum message size: 4096 UTF-8 bytes.</p>
+    <label for="messages">Message log</label>
+    <div id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+    <button id="clear" class="secondary" type="button">Clear log</button>
+  </main>
+  <script>
+    const url = document.getElementById('url');
+    const connect = document.getElementById('connect');
+    const disconnect = document.getElementById('disconnect');
+    const message = document.getElementById('message');
+    const send = document.getElementById('send');
+    const status = document.getElementById('status');
+    const messages = document.getElementById('messages');
+    let socket = null;
+
+    url.value = location.host
+      ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`
+      : 'ws://127.0.0.1:8080';
+
+    function log(kind, text) {
+      const entry = document.createElement('div');
+      entry.className = `entry ${kind}`;
+      // textContent displays received text without interpreting it as HTML.
+      entry.textContent = `${new Date().toLocaleTimeString()} · ${kind}: ${text}`;
+      messages.append(entry);
+      if (messages.children.length > 200) messages.firstElementChild.remove();
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    function setState(text, active, busy) {
+      status.textContent = text;
+      status.dataset.connected = String(active);
+      connect.disabled = busy;
+      url.disabled = busy;
+      disconnect.disabled = !busy;
+      message.disabled = !active;
+      send.disabled = !active;
+    }
+
+    connect.addEventListener('click', () => {
+      if (socket) return;
+      try {
+        const address = new URL(url.value);
+        if (!['ws:', 'wss:'].includes(address.protocol)) {
+          throw new Error('Use a ws:// or wss:// server address.');
+        }
+        socket = new WebSocket(address.href, 'demo-echo');
+      } catch (error) {
+        log('error', error.message);
+        return;
+      }
+      const connection = socket;
+      setState('Connecting…', false, true);
+      connection.addEventListener('open', () => {
+        setState('Connected', true, true);
+        log('system', 'Connected to ' + connection.url);
+        message.focus();
+      });
+      connection.addEventListener('message', event => log('received', event.data));
+      connection.addEventListener('error', () => {
+        log('error', 'Connection failed. Check that the server is running and the address is correct.');
+      });
+      connection.addEventListener('close', event => {
+        socket = null;
+        setState('Disconnected', false, false);
+        log('system', `Disconnected (code ${event.code})${event.reason ? ': ' + event.reason : ''}`);
+      });
+    });
+
+    disconnect.addEventListener('click', () => {
+      if (!socket) return;
+      setState('Disconnecting…', false, true);
+      disconnect.disabled = true;
+      socket.close(1000, 'User disconnected');
+    });
+
+    document.getElementById('send-form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      if (!message.value.length) return;
+      if (new TextEncoder().encode(message.value).length > 4096) {
+        log('error', 'Message exceeds the 4096-byte limit.');
+        return;
+      }
+      try {
+        socket.send(message.value);
+        log('sent', message.value);
+        message.value = '';
+        message.focus();
+      } catch (error) {
+        log('error', error.message);
+      }
+    });
+
+    document.getElementById('clear').addEventListener('click', () => messages.replaceChildren());
+  </script>
+</body>
+</html>
