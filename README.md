@@ -31,6 +31,9 @@ Some important question list.
 [] Linklist
     reverse Linklist, linklist cycle.
 
+[] Typecast : 
+implicite and explicite
+
 [] keywords volatile, static, const
 [] structure padding, data alignment , using union for bitfields.
 [] intrupt service routines, race condition, mutex vs semaphore.
